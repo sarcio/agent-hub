@@ -106,3 +106,7 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 - **플랜 사용량**: Claude는 허브가 주입하는 statusLine 훅에서 받고(기존 상태줄은 그대로 이어서 실행), Codex는 대화 파일의 rate_limits에서 읽습니다.
 - **데이터**: 모두 `~/.agent-hub/`에 저장합니다 (`AGENT_HUB_HOME`으로 변경 가능). 전용 tmux 소켓 `agenthub`를 써서 기존 tmux와 분리됩니다.
 - 대화 로그는 읽기만 하고, 인증 정보는 읽거나 저장하지 않습니다.
+
+## 라이선스
+
+[MIT](LICENSE)
