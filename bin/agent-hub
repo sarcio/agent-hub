@@ -1,0 +1,4 @@
+#!/bin/bash
+# agent-hub launcher: runs from anywhere, keeps caller's cwd (for `agent-hub new`)
+DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/.." && pwd)"
+PYTHONPATH="$DIR" exec "$DIR/.venv/bin/python" -m hub "$@"
