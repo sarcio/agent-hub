@@ -6,11 +6,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import core
+from . import core, prices
 
 CACHE = core.HOME / "usage-history.json"
 DAYS = 14
-VERSION = 1
+VERSION = 2
+# per (day, hour, model): [tokens shown, input, output, cache write 5m, cache write 1h, cache read]
+ZERO = [0, 0, 0, 0, 0, 0]
 
 
 def _local(ts: str) -> tuple[str, int] | None:
@@ -21,10 +23,10 @@ def _local(ts: str) -> tuple[str, int] | None:
         return None
 
 
-def _add(acc: dict, day: str, hour: int, model: str, n: int) -> None:
-    k = f"{day}|{hour:02d}"
-    acc.setdefault(k, {})
-    acc[k][model] = acc[k].get(model, 0) + n
+def _add(acc: dict, day: str, hour: int, model: str, vec: list[int]) -> None:
+    cur = acc.setdefault(f"{day}|{hour:02d}", {}).setdefault(model, list(ZERO))
+    for i, v in enumerate(vec):
+        cur[i] += v
 
 
 def _scan_claude(p: Path) -> dict:
@@ -46,18 +48,24 @@ def _scan_claude(p: Path) -> dict:
                 continue
             proj = proj or Path(d.get("cwd") or "").name
             u = m["usage"]
-            n = u.get("input_tokens", 0) + u.get("output_tokens", 0) + u.get("cache_creation_input_tokens", 0)
-            msgs[m.get("id") or d.get("uuid") or str(len(msgs))] = (d.get("timestamp", ""), model or "?", n)
+            inp, out = u.get("input_tokens", 0), u.get("output_tokens", 0)
+            cw = u.get("cache_creation_input_tokens", 0)
+            cc = u.get("cache_creation") or {}
+            cw1h = cc.get("ephemeral_1h_input_tokens", 0)
+            cw5 = cc.get("ephemeral_5m_input_tokens", cw - cw1h)  # no breakdown -> all 5-minute writes
+            vec = [inp + out + cw, inp, out, cw5, cw1h, u.get("cache_read_input_tokens", 0)]
+            # one API message can span several lines with the same id: keep the latest
+            msgs[m.get("id") or d.get("uuid") or str(len(msgs))] = (d.get("timestamp", ""), model or "?", vec)
     acc: dict = {}
-    for ts, model, n in msgs.values():
+    for ts, model, vec in msgs.values():
         t = _local(ts)
-        if t and n:
-            _add(acc, t[0], t[1], model, n)
+        if t and any(vec):
+            _add(acc, t[0], t[1], model, vec)
     return {"acc": acc, "proj": proj or p.parent.name[-20:]}
 
 
 def _scan_codex(p: Path) -> dict:
-    model, prev, proj = "?", 0, ""
+    model, prev, proj = "?", {}, ""
     acc: dict = {}
     with open(p, "rb") as f:
         for line in f:
@@ -73,12 +81,16 @@ def _scan_codex(p: Path) -> dict:
                     info = pl.get("info") if pl.get("type") == "token_count" else None
                     if not info:
                         continue
-                    total = info["total_token_usage"]["total_tokens"]
-                    if total > prev:
+                    tot = info["total_token_usage"]
+                    if tot.get("total_tokens", 0) > prev.get("total_tokens", 0):  # cumulative counters
+                        dl = {k: max(0, tot.get(k, 0) - prev.get(k, 0))
+                              for k in ("total_tokens", "input_tokens", "cached_input_tokens", "output_tokens")}
                         t = _local(d.get("timestamp", ""))
-                        if t:
-                            _add(acc, t[0], t[1], model, total - prev)
-                        prev = total
+                        if t:  # codex input_tokens includes the cached part
+                            _add(acc, t[0], t[1], model,
+                                 [dl["total_tokens"], max(0, dl["input_tokens"] - dl["cached_input_tokens"]),
+                                  dl["output_tokens"], 0, 0, dl["cached_input_tokens"]])
+                        prev = dict(tot)
             except Exception:  # noqa: BLE001
                 continue
     return {"acc": acc, "proj": proj or "codex"}
@@ -100,7 +112,7 @@ def _roots() -> list[Path]:
 
 
 def collect() -> dict:
-    """-> {"days": {date: {model: n}}, "hours": {hh: n} (today), "proj": {name: n} (7d), "files": n}"""
+    """Scan the transcripts (cached per file) and aggregate; see aggregate() for the result shape."""
     try:
         cache = json.loads(CACHE.read_text())
         if cache.get("v") != VERSION:
@@ -141,19 +153,34 @@ def collect() -> dict:
     except OSError:
         pass
 
+    return aggregate(files.values(), prices.load())
+
+
+def aggregate(files, table: dict) -> dict:
+    """Fold per-file counts into what the dashboard shows. Cost is None for models without a known price."""
     days: dict[str, dict[str, int]] = {}
+    cost_days: dict[str, float] = {}
+    cost_model: dict[str, float | None] = {}
     hours = [0] * 24
     proj: dict[str, int] = {}
     today = time.strftime("%Y-%m-%d")
     week = time.strftime("%Y-%m-%d", time.localtime(time.time() - 6 * 86400))
-    for c in files.values():
+    for c in files:
         for k, by in c["acc"].items():
             day, hh = k.split("|")
-            for model, n in by.items():
+            for model, vec in by.items():
+                n = vec[0]
                 days.setdefault(day, {})
                 days[day][model] = days[day].get(model, 0) + n
+                usd = prices.cost(model, *vec[1:], table)
+                if usd is None:
+                    cost_model.setdefault(model, None)
+                else:
+                    cost_days[day] = cost_days.get(day, 0.0) + usd
+                    cost_model[model] = (cost_model.get(model) or 0.0) + usd
                 if day == today:
                     hours[int(hh)] += n
                 if day >= week:
                     proj[c["proj"]] = proj.get(c["proj"], 0) + n
-    return {"days": days, "hours": hours, "proj": proj, "files": len(files)}
+    return {"days": days, "cost_days": cost_days, "cost_model": cost_model, "hours": hours, "proj": proj,
+            "files": len(files)}

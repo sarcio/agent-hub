@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import time
-from collections import deque
 from datetime import date, timedelta
 
 from rich.text import Text
@@ -11,17 +10,14 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import Static
 
-from . import core, stats
-from .overview import preview
-from .sidebar import STATE_VIEW, age, short_model
+from . import core, fx, prices, stats
+from .sidebar import STATE_VIEW, short_model
 
-SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-BARS = "▁▂▃▄▅▆▇█"
 PALETTE = ["dark_orange", "cyan", "green", "magenta", "yellow", "deep_sky_blue1", "hot_pink", "spring_green2"]
 WD = "월화수목금토일"
 
 
-class UsageApp(App):
+class UsageApp(fx.Polling, App):
     CSS = """
     Screen { background: ansi_default; }
     #head { height: 1; background: $primary-darken-2; padding: 0 1; text-style: bold; }
@@ -35,16 +31,13 @@ class UsageApp(App):
         self.data: dict | None = None
         self.loading = True
         self.tick = 0
-        self.rows: list[tuple[core.Session, str]] = []
-        self.hist: dict[str, deque[int]] = {}
-        self.prev: dict[str, list[str]] = {}
-        self.color: dict[str, str] = {}
+        self.act = fx.Activity(hist=30)
 
     def compose(self) -> ComposeResult:
         yield Static("", id="head")
         with VerticalScroll():
             yield Static("", id="body")
-        yield Static("r 다시 집계 · q/Esc 닫기 · 토큰 = 입력+출력+캐시쓰기", id="hint")
+        yield Static("r 다시 집계 · q/Esc 닫기 · 토큰 = 입력+출력+캐시쓰기 · 비용 = API 단가 환산 추정", id="hint")
 
     def on_mount(self) -> None:
         self.action_reload()
@@ -63,15 +56,6 @@ class UsageApp(App):
     def _set(self, d: dict) -> None:
         self.data, self.loading = d, False
 
-    def poll(self) -> None:
-        alive = core.panes()
-        self.rows = [(s, core.status_of(s, alive.get(s.pane_id, False))) for s in core.load_sessions()]
-        for s, st in self.rows:
-            lines = preview(s, 3) if st != "exited" else []
-            new = len([ln for ln in lines if ln not in self.prev.get(s.id, [])]) if s.id in self.prev else 0
-            self.prev[s.id] = lines
-            self.hist.setdefault(s.id, deque([0] * 30, maxlen=30)).append(new)
-
     def _mc(self, model: str, order: list[str]) -> str:
         return PALETTE[order.index(model) % len(PALETTE)] if model in order else "grey50"
 
@@ -79,8 +63,9 @@ class UsageApp(App):
         self.tick += 1
         d = self.data
         out = Text()
-        n_work = sum(1 for _, st in self.rows if st == "working")
-        head = Text(f" {SPIN[self.tick % 10]} 사용 현황  ", style="bold")
+        rows = self.act.rows
+        n_work = self.act.count("working")
+        head = Text(f" {fx.spinner(self.tick)} 사용 현황  ", style="bold")
         head.append(f"● 작업 중 {n_work}  ", style="bold yellow")
         if self.loading:
             head.append("집계 중…", style="dim")
@@ -97,13 +82,20 @@ class UsageApp(App):
                     models[m] = models.get(m, 0) + n
             order = sorted(models, key=lambda m: -models[m])
             t_today, t_7d, t_all = tot[span[-1]], sum(tot[k] for k in span[-7:]), sum(tot.values())
-            out.append("오늘 ", style="dim"); out.append(core.fmt_tok(t_today) + "   ", style="bold")
-            out.append("7일 ", style="dim"); out.append(core.fmt_tok(t_7d) + "   ", style="bold")
-            out.append(f"{stats.DAYS}일 ", style="dim"); out.append(core.fmt_tok(t_all) + "\n\n", style="bold")
+            cd = d["cost_days"]
+            for label, keys, n in (("오늘", span[-1:], t_today), ("7일", span[-7:], t_7d),
+                                   (f"{stats.DAYS}일", span, t_all)):
+                out.append(f"{label} ", style="dim")
+                out.append(core.fmt_tok(n), style="bold")
+                out.append(f" ≈{prices.fmt(sum(cd.get(k, 0) for k in keys))}   ", style="green")
+            unpriced = [short_model(m) for m in order if d["cost_model"].get(m) is None]
+            if unpriced:
+                out.append("\n단가 없음(비용 제외): " + ", ".join(unpriced[:5]), style="dim")
+            out.append("\n\n")
 
             # daily stacked bars
             out.append("▌일별 토큰\n", style="bold cyan")
-            W = max(20, self.size.width - 30)
+            W = max(20, self.size.width - 40)
             peak = max(max(tot.values()), 1)
             for k in span:
                 dt = date.fromisoformat(k)
@@ -116,7 +108,8 @@ class UsageApp(App):
                         w = 1
                     out.append("█" * w, style=self._mc(m, order))
                     cells += w
-                out.append(" " * (W - cells) + f" {core.fmt_tok(tot[k]):>7}\n", style="dim")
+                out.append(" " * (W - cells) + f" {core.fmt_tok(tot[k]):>7}", style="dim")
+                out.append(f" {prices.fmt(cd[k]):>8}\n" if k in cd else "\n", style="green")
             out.append("\n")
 
             # model share
@@ -126,7 +119,9 @@ class UsageApp(App):
                 out.append("  ██ ", style=self._mc(m, order))
                 out.append(f"{short_model(m):<22}", style="bold")
                 out.append("█" * round(pct / 100 * 24), style=self._mc(m, order))
-                out.append(f" {pct:4.1f}%  {core.fmt_tok(models[m])}\n", style="dim")
+                out.append(f" {pct:4.1f}%  {core.fmt_tok(models[m]):>7}", style="dim")
+                usd = d["cost_model"].get(m)
+                out.append(f"  {prices.fmt(usd)}\n" if usd is not None else "  –\n", style="green")
             out.append("\n")
 
             # projects (7d)
@@ -144,24 +139,21 @@ class UsageApp(App):
             hp = max(max(d["hours"]), 1)
             nowh = time.localtime().tm_hour
             for h, v in enumerate(d["hours"]):
-                out.append(BARS[min(7, round(v / hp * 7))] if v else "▁", style=("yellow" if h == nowh else "cyan") if v else "grey30")
+                out.append(fx.BARS[min(7, round(v / hp * 7))] if v else fx.BARS[0], style=("yellow" if h == nowh else "cyan") if v else "grey30")
             out.append("\n  0         6         12        18      23\n\n", style="dim")
 
         # agents working (live)
         out.append("▌지금 일하는 에이전트\n", style="bold cyan")
-        if not self.rows:
+        if not rows:
             out.append("  실행 중인 세션이 없습니다.\n", style="dim")
-        for i, (s, st) in enumerate(self.rows):
+        for i, (s, st) in enumerate(rows):
             icon, color, label = STATE_VIEW[st]
             if st == "working":
-                icon = SPIN[(self.tick + i * 3) % 10]
+                icon = fx.spinner(self.tick, i)
             out.append(f"  {icon} ", style=color)
             out.append(f"{s.name[:16]:<16}", style="bold")
-            h = self.hist.get(s.id, [])
-            pk2 = max(max(h, default=0), 2)
-            for v in h:
-                out.append(BARS[min(7, round(v / pk2 * 7))] if v else "▁", style=color if v else "grey30")
-            lines = self.prev.get(s.id, [])
+            fx.spark(out, self.act.hist.get(s.id, []), color)
+            lines = self.act.lines.get(s.id, [])
             out.append("  " + (lines[-1][:60] if lines else label) + "\n", style="grey62")
         self.query_one("#body", Static).update(out)
 

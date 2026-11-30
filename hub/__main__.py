@@ -1,4 +1,4 @@
-"""CLI: agent-hub [attach] | new [프로필] [dir] [-- 추가옵션...] | profiles | stop
+"""CLI: agent-hub [attach] | new [프로필] [dir] [-- 추가옵션...] | profiles | stop | --version
 어드민/자동화용: list | tail <세션> [줄수] | send <세션> <텍스트> | spawn [--profile P] [--name N] [--cwd D] [-- 옵션]
                | history [시간] | timeline(팝업) | close <세션> | rename <세션> <이름> | show <세션> | admin-profile [프로필]"""
 import os
@@ -74,21 +74,12 @@ def admin_cli(cmd: str, a: list[str]) -> None:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else "attach"
-    if cmd == "sidebar":
-        from .sidebar import run
-        run()
-    elif cmd == "timeline":
-        from .timeline import run
-        run()
-    elif cmd == "usage":
-        from .usage import run
-        run()
-    elif cmd == "live":
-        from .live import run
-        run()
-    elif cmd == "overview":
-        from .overview import run
-        run()
+    if cmd in ("--version", "-V", "version"):
+        from . import __version__
+        print(f"agent-hub {__version__}")
+    elif cmd in ("sidebar", *core.POPUPS):
+        import importlib
+        importlib.import_module(f".{cmd}", __package__).run()
     elif cmd == "attach":
         attach()
     elif cmd == "new":

@@ -23,6 +23,13 @@ STORE = HOME / "sessions.json"
 STATUS_DIR = HOME / "status"
 CLAUDE_SETTINGS = HOME / "claude-hooks.json"
 
+# view -> (key, width, height) of the popups opened over the hub
+POPUPS = {"timeline": ("F3", "92%", "85%"), "overview": ("F4", "92%", "85%"),
+          "live": ("F5", "100%", "100%"), "usage": ("F6", "92%", "90%")}
+_POPUP_BINDS = "\n".join(
+    f'bind-key -n {k} display-popup -E -w {w} -h {h} -d "{PKG.parent}" "{sys.executable} -m hub {v}"'
+    for v, (k, w, h) in POPUPS.items())
+
 TMUX_CONF = f"""\
 set -g mouse on
 set -g remain-on-exit on
@@ -38,10 +45,7 @@ set -g window-active-style "bg=black"  # not "default": tmux layers this over wi
 set -g pane-border-lines heavy
 set -g pane-border-status top
 set -g pane-border-format "#{{?pane_active,#[fg=colour16 bg=colour46 bold] ▶ #{{?#{{==:#{{pane_index}},0}},사이드바,세션}} · 입력 중 ,#[fg=colour244] ○ #{{?#{{==:#{{pane_index}},0}},사이드바 (F2 / 클릭),세션 (클릭 / 사이드바에서 ⏎)}} }}#[default]"
-bind-key -n F3 display-popup -E -w 92% -h 85% -d "{PKG.parent}" "{sys.executable} -m hub timeline"
-bind-key -n F4 display-popup -E -w 92% -h 85% -d "{PKG.parent}" "{sys.executable} -m hub overview"
-bind-key -n F5 display-popup -E -w 100% -h 100% -d "{PKG.parent}" "{sys.executable} -m hub live"
-bind-key -n F6 display-popup -E -w 92% -h 90% -d "{PKG.parent}" "{sys.executable} -m hub usage"
+{_POPUP_BINDS}
 bind-key -n F2 select-pane -t {HUB}:main.0
 bind-key -n 'C-\\' select-pane -t {HUB}:main.0
 """
@@ -1059,33 +1063,10 @@ def fmt_dur(sec: float) -> str:
     return f"{m // 60}h{m % 60:02d}m" if m >= 60 else f"{m}m"
 
 
-def popup_timeline() -> None:
-    """Open the timeline popup over the hub client (non-blocking)."""
-    subprocess.Popen(["tmux", "-L", SOCKET, "display-popup", "-E", "-w", "92%", "-h", "85%",
+def popup(view: str) -> None:
+    """Open one of the POPUPS over the hub client (non-blocking)."""
+    _, w, h = POPUPS[view]
+    subprocess.Popen(["tmux", "-L", SOCKET, "display-popup", "-E", "-w", w, "-h", h,
                       "-d", str(PKG.parent), "-t", f"{HUB}:main.0",
-                      shlex.join([sys.executable, "-m", "hub", "timeline"])],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def popup_overview() -> None:
-    """Open the all-sessions overview popup over the hub client (non-blocking)."""
-    subprocess.Popen(["tmux", "-L", SOCKET, "display-popup", "-E", "-w", "92%", "-h", "85%",
-                      "-d", str(PKG.parent), "-t", f"{HUB}:main.0",
-                      shlex.join([sys.executable, "-m", "hub", "overview"])],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def popup_live() -> None:
-    """Full-screen ambient live feed popup (non-blocking)."""
-    subprocess.Popen(["tmux", "-L", SOCKET, "display-popup", "-E", "-w", "100%", "-h", "100%",
-                      "-d", str(PKG.parent), "-t", f"{HUB}:main.0",
-                      shlex.join([sys.executable, "-m", "hub", "live"])],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def popup_usage() -> None:
-    """Usage history dashboard popup (non-blocking)."""
-    subprocess.Popen(["tmux", "-L", SOCKET, "display-popup", "-E", "-w", "92%", "-h", "90%",
-                      "-d", str(PKG.parent), "-t", f"{HUB}:main.0",
-                      shlex.join([sys.executable, "-m", "hub", "usage"])],
+                      shlex.join([sys.executable, "-m", "hub", view])],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1,22 +1,46 @@
 # agent-hub
 
+한국어 | [English](README.en.md)
+
 Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 기반 허브입니다.
 왼쪽 사이드바에서 세션을 고르면 오른쪽에 그 세션이 열리고, 상태·토큰·한도 사용량을 한눈에 볼 수 있습니다.
+
+<p>
+  <img src="docs/sidebar.svg" alt="사이드바" height="520">
+  <img src="docs/usage.svg" alt="사용 현황" height="520">
+</p>
+
+화면 예시는 모두 가상의 데모 데이터로 만든 것입니다 (`scripts/screenshots.py`).
 
 > **주의**: 실험적인 프로젝트입니다. 동작이나 기능이 예고 없이 바뀔 수 있고, 아무런 보증 없이 있는 그대로 제공됩니다. 사용 중에 생기는 문제(데이터 손실, 토큰·비용 사용, 세션 종료 등)는 모두 사용자 책임입니다.
 
 ## 설치
 
-필요한 것: macOS 또는 Linux, `tmux`, Python 3.10 이상, 그리고 `claude` 또는 `codex` CLI.
+필요한 것:
 
-    git clone https://github.com/sarcio/agent-hub.git
-    cd agent-hub
-    python3 -m venv .venv
-    .venv/bin/pip install textual
+- macOS 또는 Linux
+- `tmux` 3.2 이상 (팝업 화면에 필요)
+- Python 3.10 이상 (3.14에서 테스트). macOS 기본 `python3`는 3.9라서 쓸 수 없습니다. `python3 --version`으로 확인하세요.
+- `claude` 또는 `codex` CLI
+- `zsh`는 선택 사항입니다. 있으면 셸 별칭에서 프로필을 자동으로 찾습니다 (아래 [프로필](#프로필) 참고).
 
-어디서든 실행하려면 `bin/agent-hub`를 PATH에 링크합니다.
+```
+git clone https://github.com/sarcio/agent-hub.git
+cd agent-hub
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
 
-    ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
+어디서든 실행하려면 `bin/agent-hub`를 PATH에 있는 폴더에 링크합니다.
+
+```
+mkdir -p ~/.local/bin
+ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
+```
+
+`agent-hub --version`이 안 되면 `~/.local/bin`이 PATH에 없는 것입니다. 셸 설정 파일에 `export PATH="$HOME/.local/bin:$PATH"`를 추가하세요. 링크 없이 `bin/agent-hub`로 직접 실행해도 됩니다.
+
+업데이트는 `git pull` 후 `.venv/bin/pip install -r requirements.txt`입니다. 허브를 다시 실행하면 사이드바가 새 코드로 바뀌고 세션은 유지됩니다.
 
 ## 실행
 
@@ -26,6 +50,7 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
     agent-hub new claude . -- --chrome   # 추가 옵션은 -- 뒤에
     agent-hub profiles       # 감지된 프로필 목록
     agent-hub stop           # 허브와 모든 세션 종료
+    agent-hub --version
 
 허브를 다시 실행해도 돌고 있는 세션은 그대로 유지됩니다.
 
@@ -52,7 +77,7 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 ## 화면
 
 ### 사이드바
-- **실행 중**: 세션마다 이름·상태, 프로필·모델·경로, 누적 토큰·컨텍스트 사용률·경과 시간.
+- **실행 중**: 세션마다 이름·상태, 경로, 프로필·모델, 누적 토큰·컨텍스트 사용률·경과 시간.
 - **지난 대화**: 닫은 대화의 첫 프롬프트와 경로. `⏎`로 이어서 합니다.
 - **플랜 사용량**: 프로필별 5시간/주간 한도 사용률과 리셋 시각. `~`는 30분 넘게 갱신이 없다는 뜻입니다.
 
@@ -69,21 +94,44 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 | `s` | 지금 폴더 선택 |
 | `~` | 홈으로 |
 | `h` | 숨김 폴더 보기/숨기기 |
+| `/` | 이름으로 검색 (`⏎`로 목록 이동, `Esc`로 검색 지우기) |
 | `Esc` | 취소 |
 
 ### 전체 현황 (`o` / `F4`)
 모든 세션을 입력 대기 → 작업 중 → 완료/대기 순으로 묶어 보여줍니다.
 세션마다 최근 출력 활동 막대와 터미널 마지막 출력 2줄이 실시간으로 갱신됩니다. `⏎`로 그 세션을 엽니다.
 
+![전체 현황](docs/overview.svg)
+
 ### 활동 타임라인 (`t` / `F3`)
 세션별 작업·대기·유휴 상태를 시간 순으로 보여줍니다. `1` `2` `3`으로 1시간, 6시간, 24시간을 고릅니다. 기록은 48시간까지 남습니다.
+
+![활동 타임라인](docs/timeline.svg)
 
 ### 라이브 피드 (`v` / `F5`)
 모든 세션의 새 출력 줄이 전체 화면으로 흘러갑니다. 아래에는 세션별 활동 막대가 있습니다.
 
+![라이브 피드](docs/live.svg)
+
 ### 사용 현황 (`u` / `F6`)
 최근 14일의 토큰 사용 기록입니다: 일별(모델별 색), 모델별 비중, 프로젝트별 상위(7일), 오늘 시간대별, 그리고 지금 일하는 세션.
 토큰은 입력 + 출력 + 캐시 쓰기 합계입니다. `r`로 다시 집계합니다.
+
+**비용**은 토큰 수에 API 정가를 곱한 추정치입니다. 구독 플랜은 토큰당 과금이 아니므로 실제 청구액과 다릅니다.
+
+- Claude 모델 단가는 `hub/prices.py`에 들어 있습니다 (2026-11 기준 Anthropic API 정가, 캐시 읽기·쓰기 포함).
+- 단가가 없는 모델(Codex 등)은 비용에서 빠지고 화면에 "단가 없음"으로 표시됩니다.
+- 단가를 추가하거나 바꾸려면 `~/.agent-hub/prices.json`을 만듭니다. 단위는 100만 토큰당 USD이고, 키는 모델 ID의 앞부분입니다.
+
+```json
+{"gpt-5": {"in": 1.25, "out": 10, "cache_read": 0.125}}
+```
+
+## 프로필
+
+프로필은 "어떤 CLI를 어떤 환경으로 실행할지"입니다. 기본으로 `claude`, `codex`가 있습니다.
+
+zsh가 있으면 허브가 `zsh -ic alias`로 셸 별칭을 읽어, `claude`나 `codex`를 실행하는 별칭을 프로필로 추가합니다. 예를 들어 `alias work='CLAUDE_CONFIG_DIR=~/.claude-work claude'`가 있으면 `work` 프로필이 생깁니다. 읽은 결과는 `~/.agent-hub/profiles.json`에만 저장됩니다. zsh가 없으면 기본 프로필만 쓰고, 같은 파일의 `"custom"` 항목에 직접 추가할 수 있습니다.
 
 ## 자동화용 명령
 
@@ -106,6 +154,17 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 - **플랜 사용량**: Claude는 허브가 주입하는 statusLine 훅에서 받고(기존 상태줄은 그대로 이어서 실행), Codex는 대화 파일의 rate_limits에서 읽습니다.
 - **데이터**: 모두 `~/.agent-hub/`에 저장합니다 (`AGENT_HUB_HOME`으로 변경 가능). 전용 tmux 소켓 `agenthub`를 써서 기존 tmux와 분리됩니다.
 - 대화 로그는 읽기만 하고, 인증 정보는 읽거나 저장하지 않습니다.
+
+## 개발
+
+```
+PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -t .   # 테스트
+PYTHONPATH=. .venv/bin/python scripts/screenshots.py               # README 화면 예시 다시 만들기
+```
+
+테스트는 임시 데이터 폴더에서 돌고 실제 `~/.agent-hub`는 건드리지 않습니다.
+
+버전은 `0.x.y`입니다. 0.x 동안에는 동작과 명령이 예고 없이 바뀔 수 있습니다. 버전은 `hub/__init__.py`에 있고 릴리스마다 `v0.x.y` 태그를 붙입니다.
 
 ## 라이선스
 

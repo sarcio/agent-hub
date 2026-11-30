@@ -169,10 +169,13 @@ class SessionList(Widget, can_focus=True):
                 name = ("⚙ " if r.s.role == "admin" else "") + r.s.name
                 room = (self.size.width or SIDEBAR_FALLBACK_W) - 4 - len(label)
                 name = name if len(name) <= room else name[:max(1, room - 1)] + "…"
+                inner = (self.size.width or SIDEBAR_FALLBACK_W) - 5  # room after the 3-column indent
+                who = (r.s.profile or r.s.llm)
                 lines = [
                     [(mark, "cyan"), (on_right, "bold cyan"), (f"{icon} ", color), (name, "bold"), (f"  {label}", color)],
-                    [(mark, "cyan"), ("   ", ""), (r.s.profile or r.s.llm, llm_color), (model, "dim"), ("  " + short_path(r.s.cwd, 22), "dim")],
-                    [(mark, "cyan"), ("   ", ""), ("  ·  ".join(b for b in bits if b), "dim")],
+                    [(mark, "cyan"), ("   ", ""), (short_path(r.s.cwd, inner), "dim")],
+                    [(mark, "cyan"), ("   ", ""), (who, llm_color), ((model)[:max(0, inner - len(who))], "dim")],
+                    [(mark, "cyan"), ("   ", ""), ("  ·  ".join(b for b in bits if b)[:inner], "dim")],
                     sep,
                 ]
             elif kind == "m":
@@ -185,7 +188,7 @@ class SessionList(Widget, can_focus=True):
                 lines = [
                     [(mark, "cyan"), ("  ○ ", "grey50"), (prompt or "(내용 없음)", "bold")],
                     [(mark, "cyan"), ("    ", ""), (p.profile or p.llm, llm_color),
-                     (f"  {short_path(p.cwd, 18)}  {age(p.mtime)}", "dim")],
+                     (f"  {age(p.mtime)}  {short_path(p.cwd, max(8, (self.size.width or SIDEBAR_FALLBACK_W) - 16 - len(p.profile or p.llm)))}", "dim")],
                     sep,
                 ]
             self._heights.append(len(lines))
@@ -294,16 +297,16 @@ class SessionList(Widget, can_focus=True):
         core.show(s.pane_id)
 
     def action_timeline(self) -> None:
-        core.popup_timeline()
+        core.popup("timeline")
 
     def action_overview(self) -> None:
-        core.popup_overview()
+        core.popup("overview")
 
     def action_usage(self) -> None:
-        core.popup_usage()
+        core.popup("usage")
 
     def action_live(self) -> None:
-        core.popup_live()
+        core.popup("live")
 
     def action_admin(self) -> None:
         try:
@@ -393,7 +396,7 @@ class UsagePanel(Static):
         self.update(self._render_text())
 
     @staticmethod
-    def _bar(pct: float, n: int = 8) -> tuple[str, str]:
+    def _bar(pct: float, n: int = 6) -> tuple[str, str]:
         filled = min(n, round(pct / 100 * n))
         return "█" * filled, "░" * (n - filled)
 
@@ -434,7 +437,7 @@ class UsagePanel(Static):
                 out.append(full, style=color)
                 out.append(rest, style="grey30")
                 out.append(f" {pct:>3.0f}%", style=color)
-                out.append(f" 리셋 {self._at(resets, now)} ({self._left(resets, now)})" + ("~" if stale else "") + "\n", style="dim")
+                out.append(f" →{self._at(resets, now)} {self._left(resets, now)}" + ("~" if stale else "") + "\n", style="dim")
                 shown = True
             if not shown:
                 out.append("  –  세션을 시작하면 표시\n" if not lim.windows else "  –  리셋됨\n", style="dim")
@@ -549,12 +552,13 @@ class DirPicker(ModalScreen):
     DirPicker .dim { color: $text-muted; }
     """
     BINDINGS = [
-        Binding("escape", "dismiss(None)", "취소"),
+        Binding("escape", "cancel", "취소"),
         Binding("left,backspace", "up", "위로"),
         Binding("right", "enter", "들어가기"),
         Binding("s,ㄴ", "select", "선택"),
         Binding("~", "home", "홈"),
         Binding("h,ㅗ", "hidden", "숨김"),
+        Binding("/", "filter", "검색"),
     ]
 
     def __init__(self, start: str) -> None:
@@ -564,12 +568,14 @@ class DirPicker(ModalScreen):
             p = os.path.dirname(p) if os.path.dirname(p) != p else os.path.expanduser("~")
         self.path = os.path.abspath(p or os.path.expanduser("~"))
         self.hidden = False
+        self.needle = ""
 
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Label("", id="cur")
+            yield Input(placeholder="/ 이름으로 검색", id="filter", compact=True)
             yield OptionList(id="list")
-            yield Label("⏎/→ 열기 · ←/⌫ 위로\ns 선택 · ~ 홈 · h 숨김 · Esc 취소", classes="dim")
+            yield Label("⏎/→ 열기 · ←/⌫ 위로 · / 검색\ns 선택 · ~ 홈 · h 숨김 · Esc 취소", classes="dim")
 
     def on_mount(self) -> None:
         self._fill()
@@ -585,7 +591,8 @@ class DirPicker(ModalScreen):
         try:
             names = sorted((n for n in os.listdir(self.path) if self.hidden or not n.startswith(".")),
                            key=str.lower)
-            dirs = [n for n in names if os.path.isdir(os.path.join(self.path, n))]
+            dirs = [n for n in names if os.path.isdir(os.path.join(self.path, n))
+                    and self.needle.lower() in n.lower()]
         except OSError:
             dirs = []
             self.app.notify("열 수 없는 폴더입니다", severity="warning")
@@ -597,12 +604,32 @@ class DirPicker(ModalScreen):
                 if ol.get_option_at_index(i).id == keep:
                     idx = i
         else:
-            idx = 2 if len(dirs) and ol.option_count > 2 else 0  # land on the first folder, not on "select"
+            idx = ol.option_count - len(dirs) if dirs else 0  # land on the first folder, not on "select"
         ol.highlighted = idx
 
     def _go(self, path: str, keep: str = "") -> None:
         self.path = path
+        self.needle = ""
+        with self.prevent(Input.Changed):
+            self.query_one("#filter", Input).value = ""
         self._fill(keep)
+        self.query_one(OptionList).focus()
+
+    def action_filter(self) -> None:
+        self.query_one("#filter", Input).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.needle = event.value.strip()
+        self._fill()
+
+    def on_input_submitted(self, _event: Input.Submitted) -> None:
+        self.query_one(OptionList).focus()  # ⏎ in the search box: go pick from the filtered list
+
+    def action_cancel(self) -> None:
+        if self.needle or self.query_one("#filter", Input).has_focus:
+            self._go(self.path)  # first Esc clears the search, the next one closes the picker
+        else:
+            self.dismiss(None)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         oid = event.option.id
