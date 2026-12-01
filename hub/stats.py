@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -96,19 +97,21 @@ def _scan_codex(p: Path) -> dict:
     return {"acc": acc, "proj": proj or "codex"}
 
 
-def _roots() -> list[Path]:
-    dirs = {Path.home() / ".claude"}
+def _roots(llm: str) -> set[Path]:
+    """Config dirs to scan: the default one plus every profile's and every known session's."""
+    var, default = ("CLAUDE_CONFIG_DIR", ".claude") if llm == "claude" else ("CODEX_HOME", ".codex")
+    dirs = {Path.home() / default}
     try:
         for s in core.load_sessions() + core.load_history():
-            if s.config_dir:
+            if s.llm == llm and s.config_dir:
                 dirs.add(Path(s.config_dir))
         for pr in core.load_profiles():
-            v = (pr.env or {}).get("CLAUDE_CONFIG_DIR")
-            if v:
+            v = (pr.env or {}).get(var)
+            if pr.llm == llm and v:
                 dirs.add(Path(v).expanduser())
     except Exception:  # noqa: BLE001
         pass
-    return [d / "projects" for d in dirs]
+    return {Path(os.path.realpath(d)) for d in dirs}
 
 
 def collect() -> dict:
@@ -122,12 +125,10 @@ def collect() -> dict:
     files: dict = cache["files"]
     cutoff = time.time() - DAYS * 86400
     cands: list[tuple[Path, str]] = []
-    for root in _roots():
-        if root.exists():
-            cands += [(p, "claude") for p in root.rglob("*.jsonl")]
-    cx = Path.home() / ".codex" / "sessions"
-    if cx.exists():
-        cands += [(p, "codex") for p in cx.rglob("rollout-*.jsonl")]
+    for root in _roots("claude"):
+        cands += [(p, "claude") for p in (root / "projects").rglob("*.jsonl")]
+    for root in _roots("codex"):
+        cands += [(p, "codex") for p in (root / "sessions").rglob("rollout-*.jsonl")]
     live = set()
     for p, kind in cands:
         try:
@@ -157,7 +158,8 @@ def collect() -> dict:
 
 
 def aggregate(files, table: dict) -> dict:
-    """Fold per-file counts into what the dashboard shows. Cost is None for models without a known price."""
+    """Fold per-file counts of the last DAYS days into what the dashboard shows.
+    Cost is None for models without a known price."""
     days: dict[str, dict[str, int]] = {}
     cost_days: dict[str, float] = {}
     cost_model: dict[str, float | None] = {}
@@ -165,9 +167,12 @@ def aggregate(files, table: dict) -> dict:
     proj: dict[str, int] = {}
     today = time.strftime("%Y-%m-%d")
     week = time.strftime("%Y-%m-%d", time.localtime(time.time() - 6 * 86400))
+    first = time.strftime("%Y-%m-%d", time.localtime(time.time() - (DAYS - 1) * 86400))
     for c in files:
         for k, by in c["acc"].items():
             day, hh = k.split("|")
+            if day < first:  # a long-lived conversation also holds older use: keep every figure on one period
+                continue
             for model, vec in by.items():
                 n = vec[0]
                 days.setdefault(day, {})

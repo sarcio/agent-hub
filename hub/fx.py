@@ -11,7 +11,7 @@ from . import core
 
 SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 BARS = "▁▂▃▄▅▆▇█"
-NOISE = re.compile(r"^[\s─━│┃╭╮╰╯┌┐└┘├┤▌▐█▀▄>?·•\-]*$")  # blank lines, borders, prompts
+NOISE = re.compile(r"^[\s─━│┃╭╮╰╯┌┐└┘├┤▌▐█▀▄>?\u00b7•\-]*$")  # blank lines, borders, prompts
 
 
 def spinner(tick: int, phase: int = 0) -> str:

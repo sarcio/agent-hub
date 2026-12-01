@@ -125,6 +125,9 @@ class Aggregate(unittest.TestCase):
         self.assertAlmostEqual(d["cost_days"][today], (100 * 2 + 200 * 10) / 1e6)
         self.assertIsNone(d["cost_model"]["gpt-unknown"])          # unknown price: reported, not guessed
         self.assertEqual(d["files"], 2)
+        # older use in a still-active file stays out of every figure, cost included
+        self.assertNotIn("2020-01-01", d["days"])
+        self.assertAlmostEqual(d["cost_model"]["claude-sonnet-5-5"], (100 * 2 + 200 * 10) / 1e6)
 
 
 if __name__ == "__main__":

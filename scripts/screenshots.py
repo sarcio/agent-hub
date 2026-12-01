@@ -131,7 +131,7 @@ async def shoot(app, name: str, size: tuple[int, int], wait: float = 3.2, keys: 
         for k in keys:
             await pilot.press(k)
             await pilot.pause(0.3)
-        (OUT / f"{name}.svg").write_text(app.export_screenshot(title=f"agent-hub · {name}"))
+        (OUT / f"{name}.svg").write_text(app.export_screenshot(title=f"agent-hub / {name}"))
         print("wrote", OUT / f"{name}.svg")
 
 

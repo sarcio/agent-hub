@@ -149,7 +149,7 @@ class SessionList(Widget, can_focus=True):
                 emit([(f" ▌실행 중 ({n_run})", "bold black on cyan")])
             if i == n_run:
                 emit([("", "")] if n_run else [])
-                emit([(" ▌지난 대화 · ⏎ 이어하기", "bold black on cyan")])
+                emit([(" ▌지난 대화, ⏎ 이어하기", "bold black on cyan")])
             sel = i == self.cursor
             focused = self.has_focus
             bg = ("on grey23" if focused else "on grey42") if sel else ""
@@ -165,7 +165,7 @@ class SessionList(Widget, can_focus=True):
                     bits.append(f"ctx {u.ctx_pct:.0f}%" if u.ctx_pct is not None else f"ctx {core.fmt_tok(u.ctx)}")
                 bits.append(age(r.s.created))
                 llm_color = "dark_orange" if r.s.llm == "claude" else "cyan"
-                model = f" · {short_model(u.model)}" if u.model else ""
+                model = f" / {short_model(u.model)}" if u.model else ""
                 name = ("⚙ " if r.s.role == "admin" else "") + r.s.name
                 room = (self.size.width or SIDEBAR_FALLBACK_W) - 4 - len(label)
                 name = name if len(name) <= room else name[:max(1, room - 1)] + "…"
@@ -175,7 +175,7 @@ class SessionList(Widget, can_focus=True):
                     [(mark, "cyan"), (on_right, "bold cyan"), (f"{icon} ", color), (name, "bold"), (f"  {label}", color)],
                     [(mark, "cyan"), ("   ", ""), (short_path(r.s.cwd, inner), "dim")],
                     [(mark, "cyan"), ("   ", ""), (who, llm_color), ((model)[:max(0, inner - len(who))], "dim")],
-                    [(mark, "cyan"), ("   ", ""), ("  ·  ".join(b for b in bits if b)[:inner], "dim")],
+                    [(mark, "cyan"), ("   ", ""), ("  /  ".join(b for b in bits if b)[:inner], "dim")],
                     sep,
                 ]
             elif kind == "m":
@@ -240,7 +240,7 @@ class SessionList(Widget, can_focus=True):
         title = self.app.query_one("#title", Static)
         title.set_class(not on, "idle")
         self.app.set_class(not on, "blurred")
-        title.update(" ● Agent Hub · 키 입력 가능" if on else " ○ Agent Hub · F2 로 돌아오기")
+        title.update(" ● Agent Hub / 키 입력 가능" if on else " ○ Agent Hub / F2 로 돌아오기")
         self.refresh()
 
     def on_focus(self) -> None:
@@ -348,7 +348,7 @@ class SessionList(Widget, can_focus=True):
 
         warn = "⚠ 지금 작업 중입니다!\n" if r.state == "working" else ""
         msg = (f"'{r.s.name}' 세션만 닫습니다.\n{warn}"
-               "(허브는 그대로 · 대화는 '지난 대화'에서\n다시 이어할 수 있어요)\n"
+               "(허브는 그대로, 대화는 '지난 대화'에서\n다시 이어할 수 있어요)\n"
                "닫을까요?")
         self.app.push_screen(ConfirmScreen(msg, yes="닫기"), done)
 
@@ -575,7 +575,7 @@ class DirPicker(ModalScreen):
             yield Label("", id="cur")
             yield Input(placeholder="/ 이름으로 검색", id="filter", compact=True)
             yield OptionList(id="list")
-            yield Label("⏎/→ 열기 · ←/⌫ 위로 · / 검색\ns 선택 · ~ 홈 · h 숨김 · Esc 취소", classes="dim")
+            yield Label("⏎/→ 열기, ←/⌫ 위로, / 검색\ns 선택, ~ 홈, h 숨김, Esc 취소", classes="dim")
 
     def on_mount(self) -> None:
         self._fill()
@@ -711,11 +711,11 @@ class HubApp(App):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static(" ● Agent Hub · 키 입력 가능", id="title")
+        yield Static(" ● Agent Hub / 키 입력 가능", id="title")
         with VerticalScroll(id="scroll"):
             yield SessionList()
         yield UsagePanel()
-        yield Static("o 전체 현황(F4) · a 어드민(AI)\nt 타임라인(F3) · v 라이브(F5)\nu 사용 현황(F6)\nn 새로 · ⏎/더블클릭 열기\nx 세션 닫기 · r 이름\nq 나가기 · Q 허브 종료 · F2 복귀\n(한글 모드에서도 동작)", id="hint")
+        yield Static("o 전체 현황(F4), a 어드민(AI)\nt 타임라인(F3), v 라이브(F5)\nu 사용 현황(F6)\nn 새로, ⏎/더블클릭 열기\nx 세션 닫기, r 이름\nq 나가기, Q 허브 종료, F2 복귀\n(한글 모드에서도 동작)", id="hint")
 
     def on_mount(self) -> None:
         lst = self.query_one(SessionList)

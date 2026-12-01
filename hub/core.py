@@ -1,6 +1,7 @@
 """Agent Hub core: tmux control, session store, status detection, token usage."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -10,7 +11,9 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent
@@ -44,7 +47,7 @@ set -g window-style "bg=colour236"
 set -g window-active-style "bg=black"  # not "default": tmux layers this over window-style and ignores default
 set -g pane-border-lines heavy
 set -g pane-border-status top
-set -g pane-border-format "#{{?pane_active,#[fg=colour16 bg=colour46 bold] ▶ #{{?#{{==:#{{pane_index}},0}},사이드바,세션}} · 입력 중 ,#[fg=colour244] ○ #{{?#{{==:#{{pane_index}},0}},사이드바 (F2 / 클릭),세션 (클릭 / 사이드바에서 ⏎)}} }}#[default]"
+set -g pane-border-format "#{{?pane_active,#[fg=colour16 bg=colour46 bold] ▶ #{{?#{{==:#{{pane_index}},0}},사이드바,세션}}, 입력 중 ,#[fg=colour244] ○ #{{?#{{==:#{{pane_index}},0}},사이드바 (F2 / 클릭),세션 (클릭 / 사이드바에서 ⏎)}} }}#[default]"
 {_POPUP_BINDS}
 bind-key -n F2 select-pane -t {HUB}:main.0
 bind-key -n 'C-\\' select-pane -t {HUB}:main.0
@@ -122,21 +125,18 @@ def _read_store() -> dict:
         return {}
 
 
-def _write_store(data: dict) -> None:
+@contextmanager
+def store():
+    """Read-modify-write of sessions.json under a lock shared by every hub process (sidebar, CLI, popups).
+    Yields the stored dict; it is saved on a clean exit. Do not nest."""
     HOME.mkdir(parents=True, exist_ok=True)
-    tmp = STORE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-    tmp.replace(STORE)
-
-
-def save_sessions(items: list[Session], recent: list[str] | None = None, last_args: dict | None = None) -> None:
-    data = _read_store()
-    data["sessions"] = [asdict(s) for s in items]
-    if recent is not None:
-        data["recent"] = recent
-    if last_args is not None:
-        data["last_args"] = last_args
-    _write_store(data)
+    with open(HOME / "sessions.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = _read_store()
+        yield data
+        tmp = STORE.with_name(f"{STORE.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+        tmp.replace(STORE)
 
 
 def load_recent() -> list[str]:
@@ -152,11 +152,6 @@ def default_args(profile: str, cwd: str) -> str:
     la = load_last_args()
     real = os.path.realpath(os.path.expanduser(cwd)) if cwd else ""
     return la.get(f"{profile}@{real}", la.get(profile, ""))
-
-
-def push_recent(cwd: str) -> list[str]:
-    rec = [cwd] + [c for c in load_recent() if c != cwd]
-    return rec[:12]
 
 
 # ---------------------------------------------------------------- hub layout
@@ -339,11 +334,12 @@ def create_session(name: str, profile: str, cwd: str, args: str = "",
     if not pid.startswith("%"):
         raise RuntimeError("tmux 창 생성 실패")
     s.pane_id = pid
-    items = load_sessions() + [s]
-    la = load_last_args()
-    la[pr.name] = s.args
-    la[f"{pr.name}@{cwd}"] = s.args
-    save_sessions(items, push_recent(cwd), la)
+    with store() as data:
+        data.setdefault("sessions", []).append(asdict(s))
+        data["recent"] = ([cwd] + [c for c in data.get("recent", []) if c != cwd])[:12]
+        la = data.setdefault("last_args", {})
+        la[pr.name] = s.args
+        la[f"{pr.name}@{cwd}"] = s.args
     return s
 
 
@@ -362,9 +358,7 @@ def kill_session(s: Session) -> None:
         if ph:
             show(ph, focus=False)
     tmux("kill-pane", "-t", s.pane_id)
-    archive_session(s)
-    save_sessions([x for x in load_sessions() if x.id != s.id])
-    (STATUS_DIR / f"{s.id}.json").unlink(missing_ok=True)
+    _retire([s])
 
 
 # ---- history: only conversations that were started through the hub
@@ -382,43 +376,46 @@ def load_history() -> list[Session]:
     return out
 
 
-def archive_session(s: Session) -> None:
-    """Remember a closed session so its conversation can be resumed from the sidebar."""
-    if s.llm == "codex" and not s.codex_file:
-        s.codex_file = _find_codex_file(s)
-    s.closed = time.time()
-
-    def same(h: Session) -> bool:
-        return bool((s.claude_uuid and h.claude_uuid == s.claude_uuid) or (s.codex_file and h.codex_file == s.codex_file))
-
-    hist = [s] + [h for h in load_history() if not same(h)]
-    data = _read_store()
-    data["history"] = [asdict(h) for h in hist[:HISTORY_MAX]]
-    _write_store(data)
+def _retire(gone: list[Session]) -> None:
+    """Move sessions from the running list to history, so their conversations can be resumed."""
+    for s in gone:
+        if s.llm == "codex" and not s.codex_file:
+            s.codex_file = _find_codex_file(s)  # slow scan: keep it outside the lock
+        s.closed = time.time()
+    ids = {s.id for s in gone}
+    with store() as data:
+        hist = data.get("history", [])
+        for s in gone:
+            hist = [asdict(s)] + [h for h in hist
+                                  if not ((s.claude_uuid and h.get("claude_uuid") == s.claude_uuid)
+                                          or (s.codex_file and h.get("codex_file") == s.codex_file))]
+        data["history"] = hist[:HISTORY_MAX]
+        data["sessions"] = [d for d in data.get("sessions", []) if d.get("id") not in ids]
+    for s in gone:
+        (STATUS_DIR / f"{s.id}.json").unlink(missing_ok=True)
 
 
 def sync_sessions() -> bool:
     """Sessions whose tmux pane is gone (hub restarted, window closed) move to history. -> changed?"""
+    items = load_sessions()  # before panes(): a session created in between must not look vanished
     alive = panes()
     if not alive:  # tmux unreachable: never treat that as "everything vanished"
         return False
-    items = load_sessions()
     gone = [x for x in items if x.pane_id not in alive]
-    if not gone:
-        return False
-    for x in gone:
-        archive_session(x)
-        (STATUS_DIR / f"{x.id}.json").unlink(missing_ok=True)
-    save_sessions([x for x in items if x.pane_id in alive])
-    return True
+    if gone:
+        _retire(gone)
+    return bool(gone)
+
+
+def _update_session(sid: str, **fields) -> None:
+    with store() as data:
+        for d in data.get("sessions", []):
+            if d.get("id") == sid:
+                d.update(fields)
 
 
 def rename_session(sid: str, name: str) -> None:
-    items = load_sessions()
-    for s in items:
-        if s.id == sid:
-            s.name = name
-    save_sessions(items)
+    _update_session(sid, name=name)
 
 
 # ---------------------------------------------------------------- status
@@ -525,12 +522,24 @@ def _claude_usage(s: Session) -> Usage:
     return Usage(total=sum(by.values()), ctx=st["ctx"], by_model=by, model=st["model"])
 
 
+def _codex_start(meta: dict, p: Path) -> float:
+    """When a codex conversation began: the session_meta timestamp, else the file's creation time."""
+    for ts in ((meta.get("payload") or {}).get("timestamp"), meta.get("timestamp")):
+        try:
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            continue
+    st = p.stat()
+    return getattr(st, "st_birthtime", st.st_ctime)
+
+
 def _find_codex_file(s: Session) -> str:
-    root = Path.home() / ".codex" / "sessions"
+    """The rollout file of a session the hub launched: same directory, begun after the launch (an older
+    conversation that merely got new messages is not it), not taken by another session; earliest wins."""
+    root = Path(s.config_dir or Path.home() / ".codex") / "sessions"
     if not root.exists():
         return ""
-    claimed = {x.codex_file for x in load_sessions() if x.codex_file}
-    start = time.localtime(s.created - 86400)
+    claimed = {x.codex_file for x in load_sessions() if x.codex_file and x.id != s.id}
     cands = []
     for p in root.glob("*/*/*/rollout-*.jsonl"):
         try:
@@ -538,11 +547,11 @@ def _find_codex_file(s: Session) -> str:
                 continue
             with open(p) as f:
                 meta = json.loads(f.readline())
-            if meta.get("payload", {}).get("cwd") == s.cwd:
-                cands.append((p.stat().st_ctime, str(p)))
+            start = _codex_start(meta, p)
+            if (meta.get("payload") or {}).get("cwd") == s.cwd and start >= s.created - 5:
+                cands.append((start, str(p)))
         except Exception:
             continue
-    del start
     return min(cands)[1] if cands else ""
 
 
@@ -554,11 +563,7 @@ def _codex_usage(s: Session) -> Usage:
         found = _find_codex_file(s)
         if not found:
             return Usage()
-        items = load_sessions()
-        for x in items:
-            if x.id == s.id:
-                x.codex_file = found
-        save_sessions(items)
+        _update_session(s.id, codex_file=found)
         s.codex_file = found
     p = Path(s.codex_file)
     if not p.exists():
@@ -841,13 +846,17 @@ def _claude_limit(pr: Profile) -> Limit:
 
 
 def usage_limits() -> list[Limit]:
-    out, seen = [], set()
+    """One row per account. Aliases sharing a config dir are one account: the row keeps the first
+    profile's name and shows whichever of them reported most recently."""
+    best: dict[tuple[str, str], Limit] = {}
     for pr in load_profiles():
-        if pr.config_dir in seen:  # aliases sharing a config dir share the same account
-            continue
-        seen.add(pr.config_dir)
-        out.append(_claude_limit(pr) if pr.llm == "claude" else _codex_limit(pr))
-    return out
+        key = (pr.llm, pr.config_dir)
+        lim = _claude_limit(pr) if pr.llm == "claude" else _codex_limit(pr)
+        if key not in best:
+            best[key] = lim
+        elif lim.windows and lim.ts > best[key].ts:
+            best[key] = Limit(best[key].name, lim.llm, lim.windows, lim.ts)
+    return list(best.values())
 
 
 # ---------------------------------------------------------------- admin agent
@@ -896,7 +905,7 @@ CLI: `{HUB_BIN}`
 | `profiles` | 사용 가능한 프로필 |
 | `rename <세션> <새이름>` | 이름 변경 |
 | `close <세션>` | 세션 닫기 (대화 기록은 '지난 대화'에 남음) |
-| `history [시간=6]` | 세션별 활동 타임라인(작업/입력대기/유휴 막대). 병목·놀고 있는 세션 파악용 |
+| `history [시간=6]` | 세션별 활동 타임라인(작업/입력대기/유휴 막대). 병목이나 놀고 있는 세션 파악용 |
 | `show <세션>` | 오른쪽 화면에 해당 세션을 띄움 |
 
 ## 원칙

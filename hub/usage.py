@@ -37,7 +37,7 @@ class UsageApp(fx.Polling, App):
         yield Static("", id="head")
         with VerticalScroll():
             yield Static("", id="body")
-        yield Static("r 다시 집계 · q/Esc 닫기 · 토큰 = 입력+출력+캐시쓰기 · 비용 = API 단가 환산 추정", id="hint")
+        yield Static("r 다시 집계, q/Esc 닫기, 토큰 = 입력+출력+캐시쓰기, 비용 = API 단가 환산 추정", id="hint")
 
     def on_mount(self) -> None:
         self.action_reload()

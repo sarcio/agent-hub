@@ -14,7 +14,7 @@ from . import core
 RANGES = {"1": 1, "2": 6, "3": 24}
 # state -> (glyph, color); None = session did not exist
 CELL = {"working": ("█", "yellow"), "waiting": ("█", "red"), "idle": ("▄", "green"),
-        "exited": ("▁", "grey50"), None: ("·", "grey23")}
+        "exited": ("▁", "grey50"), None: (".", "grey23")}
 LABEL = {"working": "작업", "waiting": "대기", "idle": "유휴"}
 
 
@@ -44,7 +44,7 @@ def render(hours: float, width: int) -> Text:
     out.append("█ ", style="yellow"); out.append("작업 중   ", style="dim")
     out.append("█ ", style="red"); out.append("입력 대기   ", style="dim")
     out.append("▄ ", style="green"); out.append("유휴   ", style="dim")
-    out.append("· ", style="grey23"); out.append("세션 없음", style="dim")
+    out.append(". ", style="grey23"); out.append("세션 없음", style="dim")
     return out
 
 
@@ -65,7 +65,7 @@ class TimelineApp(App):
         yield Static("", id="head")
         with VerticalScroll():
             yield Static("", id="body")
-        yield Static("1: 1시간 · 2: 6시간 · 3: 24시간 · q/Esc 닫기", id="hint")
+        yield Static("1: 1시간, 2: 6시간, 3: 24시간, q/Esc 닫기", id="hint")
 
     def on_mount(self) -> None:
         self.refresh_view()
@@ -77,7 +77,7 @@ class TimelineApp(App):
 
     def refresh_view(self) -> None:
         w = self.size.width - 4
-        self.query_one("#head", Static).update(f" 활동 타임라인 · 최근 {self.hours}시간")
+        self.query_one("#head", Static).update(f" 활동 타임라인 / 최근 {self.hours}시간")
         self.query_one("#body", Static).update(render(self.hours, w))
 
 

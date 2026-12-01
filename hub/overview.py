@@ -41,7 +41,7 @@ class OverviewApp(fx.Polling, App):
         yield Static("", id="head")
         with VerticalScroll():
             yield Static("", id="body")
-        yield Static("↑↓ 이동 · ⏎ 해당 세션 열기 · q/Esc 닫기", id="hint")
+        yield Static("↑↓ 이동, ⏎ 해당 세션 열기, q/Esc 닫기", id="hint")
 
     def on_mount(self) -> None:
         self.poll()
