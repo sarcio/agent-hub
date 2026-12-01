@@ -1,9 +1,11 @@
 # agent-hub
 
+tmux 기반 AI CLI 세션 관리자 (v0.1.0)
+
 한국어 | [English](README.en.md)
 
 Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 기반 허브입니다.
-왼쪽 사이드바에서 세션을 고르면 오른쪽에 그 세션이 열리고, 상태·토큰·한도 사용량을 한눈에 볼 수 있습니다.
+왼쪽 사이드바에서 세션을 고르면 오른쪽에 그 세션이 열리고, 상태, 토큰, 한도 사용량을 한눈에 볼 수 있습니다.
 
 <p>
   <img src="docs/sidebar.svg" alt="사이드바" height="520">
@@ -12,11 +14,36 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 
 화면 예시는 모두 가상의 데모 데이터로 만든 것입니다 (`scripts/screenshots.py`).
 
-> **주의**: 실험적인 프로젝트입니다. 동작이나 기능이 예고 없이 바뀔 수 있고, 아무런 보증 없이 있는 그대로 제공됩니다. 사용 중에 생기는 문제(데이터 손실, 토큰·비용 사용, 세션 종료 등)는 모두 사용자 책임입니다.
+> **주의**: 실험적인 프로젝트입니다. 동작이나 기능이 예고 없이 바뀔 수 있고, 아무런 보증 없이 있는 그대로 제공됩니다. 사용 중에 생기는 문제(데이터 손실, 토큰과 비용 사용, 세션 종료 등)는 모두 사용자 책임입니다.
 
-## 설치
+이 저장소는 소스 코드, 실행 스크립트와 사용 문서를 제공합니다.
 
-필요한 것:
+## 목차
+
+- [주요 기능](#주요-기능)
+- [요구사항](#요구사항)
+- [설치](#설치)
+- [사용법](#사용법)
+- [사이드바 키](#사이드바-키)
+- [화면](#화면)
+- [프로필](#프로필)
+- [자동화용 명령](#자동화용-명령)
+- [동작 방식](#동작-방식)
+- [개발](#개발)
+- [소스 구성](#소스-구성)
+- [제한 사항](#제한-사항)
+- [변경 이력](#변경-이력)
+- [관련 문서](#관련-문서)
+
+## 주요 기능
+
+- Claude Code와 Codex CLI 세션을 한 화면에서 열고 전환합니다.
+- 세션 상태, 활동 타임라인과 여러 세션의 출력을 확인합니다.
+- 토큰 사용량, 플랜 한도와 API 기준 추정 비용을 보여줍니다.
+- 프로필별로 새 세션을 만들고 지난 대화를 이어서 실행할 수 있습니다.
+- 명령행에서 세션을 생성하고 입력 전송, 출력 조회와 종료를 할 수 있습니다.
+
+## 요구사항
 
 - macOS 또는 Linux
 - `tmux` 3.2 이상 (팝업 화면에 필요)
@@ -24,7 +51,9 @@ Claude Code / Codex CLI 세션 여러 개를 한 화면에서 관리하는 tmux 
 - `claude` 또는 `codex` CLI
 - `zsh`는 선택 사항입니다. 있으면 셸 별칭에서 프로필을 자동으로 찾습니다 (아래 [프로필](#프로필) 참고).
 
-```
+## 설치
+
+```sh
 git clone https://github.com/sarcio/agent-hub.git
 cd agent-hub
 python3 -m venv .venv
@@ -33,7 +62,7 @@ python3 -m venv .venv
 
 어디서든 실행하려면 `bin/agent-hub`를 PATH에 있는 폴더에 링크합니다.
 
-```
+```sh
 mkdir -p ~/.local/bin
 ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 ```
@@ -42,7 +71,7 @@ ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 
 업데이트는 `git pull` 후 `.venv/bin/pip install -r requirements.txt`입니다. 허브를 다시 실행하면 사이드바가 새 코드로 바뀌고 세션은 유지됩니다.
 
-## 실행
+## 사용법
 
     agent-hub                # 허브 열기 (이미 있으면 다시 붙기, 사이드바는 새 코드로 재시작)
     agent-hub new            # 현재 디렉터리를 claude 세션으로 등록
@@ -77,7 +106,7 @@ ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 ## 화면
 
 ### 사이드바
-- **실행 중**: 세션마다 이름·상태, 경로, 프로필·모델, 누적 토큰·컨텍스트 사용률·경과 시간.
+- **실행 중**: 세션마다 이름과 상태, 경로, 프로필과 모델, 누적 토큰, 컨텍스트 사용률, 경과 시간.
 - **지난 대화**: 닫은 대화의 첫 프롬프트와 경로. `⏎`로 이어서 합니다.
 - **플랜 사용량**: 프로필별 5시간/주간 한도 사용률과 리셋 시각. `~`는 30분 넘게 갱신이 없다는 뜻입니다.
 
@@ -104,7 +133,7 @@ ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 ![전체 현황](docs/overview.svg)
 
 ### 활동 타임라인 (`t` / `F3`)
-세션별 작업·대기·유휴 상태를 시간 순으로 보여줍니다. `1` `2` `3`으로 1시간, 6시간, 24시간을 고릅니다. 기록은 48시간까지 남습니다.
+세션별 작업, 대기, 유휴 상태를 시간 순으로 보여줍니다. `1` `2` `3`으로 1시간, 6시간, 24시간을 고릅니다. 기록은 48시간까지 남습니다.
 
 ![활동 타임라인](docs/timeline.svg)
 
@@ -119,7 +148,7 @@ ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 
 **비용**은 토큰 수에 API 정가를 곱한 추정치입니다. 구독 플랜은 토큰당 과금이 아니므로 실제 청구액과 다릅니다.
 
-- Claude 모델 단가는 `hub/prices.py`에 들어 있습니다 (2026-11 기준 Anthropic API 정가, 캐시 읽기·쓰기 포함).
+- Claude 모델 단가는 `hub/prices.py`에 들어 있습니다 (2026-11 기준 Anthropic API 정가, 캐시 읽기와 쓰기 포함).
 - 단가가 없는 모델(Codex 등)은 비용에서 빠지고 화면에 "단가 없음"으로 표시됩니다.
 - 단가를 추가하거나 바꾸려면 `~/.agent-hub/prices.json`을 만듭니다. 단위는 100만 토큰당 USD이고, 키는 모델 ID의 앞부분입니다.
 
@@ -157,7 +186,7 @@ zsh가 있으면 허브가 `zsh -ic alias`로 셸 별칭을 읽어, `claude`나 
 
 ## 개발
 
-```
+```sh
 PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -t .   # 테스트
 PYTHONPATH=. .venv/bin/python scripts/screenshots.py               # README 화면 예시 다시 만들기
 ```
@@ -166,6 +195,35 @@ PYTHONPATH=. .venv/bin/python scripts/screenshots.py               # README 화�
 
 버전은 `0.x.y`입니다. 0.x 동안에는 동작과 명령이 예고 없이 바뀔 수 있습니다. 버전은 `hub/__init__.py`에 있고 릴리스마다 `v0.x.y` 태그를 붙입니다.
 
-## 라이선스
+## 소스 구성
 
-[MIT](LICENSE)
+| 경로 | 내용 |
+|---|---|
+| `bin/agent-hub` | 가상환경의 Python으로 실행하는 시작 스크립트 |
+| `hub/__init__.py` | 현재 버전 |
+| `hub/__main__.py`, `hub/core.py` | 명령행 진입점, 세션과 프로필 관리 |
+| `hub/sidebar.py`, `hub/overview.py`, `hub/timeline.py`, `hub/live.py` | 사이드바와 활동 화면 |
+| `hub/fx.py` | 화면들이 함께 쓰는 스피너, 스파크라인과 활동 샘플러 |
+| `hub/hook.py` | Claude의 세션 상태와 플랜 한도를 받는 훅 |
+| `hub/stats.py`, `hub/usage.py`, `hub/prices.py` | 토큰 집계, 사용 현황과 비용 계산 |
+| `tests/` | 단위 테스트 |
+| `scripts/screenshots.py`, `docs/` | 데모 데이터 기반 화면 생성 스크립트와 SVG 이미지 |
+
+## 제한 사항
+
+- 실험적인 0.x 버전으로, 동작과 명령이 예고 없이 바뀔 수 있습니다.
+- Codex 상태는 화면 변화로 추정하므로 실제 상태와 다를 수 있습니다.
+- 토큰과 플랜 사용량은 CLI가 남기는 로그와 훅에 의존합니다. CLI의 기록 형식이 바뀌면 집계에 영향을 줄 수 있습니다.
+- 비용은 API 단가 기준 추정치이며 구독 요금이나 실제 청구액과 다릅니다. 단가가 없는 모델은 비용 집계에서 제외됩니다.
+- 플랜 사용량은 실시간 값이 아닐 수 있습니다. 마지막 갱신 후 30분이 지나면 `~`로 표시합니다.
+- macOS와 Linux를 대상으로 하며 Python 3.14에서 테스트했습니다.
+
+## 변경 이력
+
+버전별 변경 내역은 [RELEASE_NOTES.md](RELEASE_NOTES.md)에 있습니다. 현재 버전은 `hub/__init__.py`와 `agent-hub --version`으로 확인할 수 있습니다.
+
+## 관련 문서
+
+- [English README](README.en.md)
+- [릴리스 노트](RELEASE_NOTES.md)
+- [MIT 라이선스](LICENSE)

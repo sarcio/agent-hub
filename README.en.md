@@ -1,5 +1,7 @@
 # agent-hub
 
+tmux-based AI CLI session manager (v0.1.0)
+
 [한국어](README.md) | English
 
 A tmux-based hub for running several Claude Code / Codex CLI sessions on one screen.
@@ -16,9 +18,34 @@ The interface itself is in Korean. Keys work the same whichever input language i
 
 Every screenshot is rendered from made-up demo data (`scripts/screenshots.py`).
 
-## Install
+This repository provides the source code, launcher and usage documentation.
 
-Requirements:
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Usage](#usage)
+- [Sidebar keys](#sidebar-keys)
+- [Screens](#screens)
+- [Profiles](#profiles)
+- [Automation commands](#automation-commands)
+- [How it works](#how-it-works)
+- [Development](#development)
+- [Source layout](#source-layout)
+- [Limitations](#limitations)
+- [Release history](#release-history)
+- [Related documents](#related-documents)
+
+## Features
+
+- Open and switch between Claude Code and Codex CLI sessions on one screen.
+- View session states, activity timelines and output from multiple sessions.
+- Track tokens, plan limits and estimated API-equivalent costs.
+- Create sessions with different profiles and resume past conversations.
+- Create sessions, send input, read output and close sessions from the command line.
+
+## Requirements
 
 - macOS or Linux
 - `tmux` 3.2 or later (needed for the popups)
@@ -26,7 +53,9 @@ Requirements:
 - The `claude` or `codex` CLI
 - `zsh` is optional. When present, profiles are detected from your shell aliases (see [Profiles](#profiles)).
 
-```
+## Install
+
+```sh
 git clone https://github.com/sarcio/agent-hub.git
 cd agent-hub
 python3 -m venv .venv
@@ -35,7 +64,7 @@ python3 -m venv .venv
 
 To run it from anywhere, link `bin/agent-hub` into a folder on your PATH.
 
-```
+```sh
 mkdir -p ~/.local/bin
 ln -s "$PWD/bin/agent-hub" ~/.local/bin/agent-hub
 ```
@@ -44,7 +73,7 @@ If `agent-hub --version` is not found, `~/.local/bin` is not on your PATH: add `
 
 To update, run `git pull` and then `.venv/bin/pip install -r requirements.txt`. Starting the hub again swaps in the new sidebar code and keeps your sessions running.
 
-## Run
+## Usage
 
     agent-hub                # open the hub (re-attaches if it is already running)
     agent-hub new            # register the current directory as a claude session
@@ -155,7 +184,7 @@ For the admin session or scripts that manage other sessions.
 
 ## Development
 
-```
+```sh
 PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -t .   # tests
 PYTHONPATH=. .venv/bin/python scripts/screenshots.py               # regenerate the README screenshots
 ```
@@ -164,6 +193,35 @@ Tests run against a throwaway data folder and never touch the real `~/.agent-hub
 
 Versions are `0.x.y`. While at 0.x, behavior and commands may change without notice. The version lives in `hub/__init__.py`, and each release is tagged `v0.x.y`.
 
-## License
+## Source layout
 
-[MIT](LICENSE)
+| Path | Contents |
+|---|---|
+| `bin/agent-hub` | Launcher using the virtual environment's Python |
+| `hub/__init__.py` | Current version |
+| `hub/__main__.py`, `hub/core.py` | CLI entry point, session and profile management |
+| `hub/sidebar.py`, `hub/overview.py`, `hub/timeline.py`, `hub/live.py` | Sidebar and activity screens |
+| `hub/fx.py` | Spinner, sparkline and activity sampler shared by the screens |
+| `hub/hook.py` | Hook that receives Claude session state and plan limits |
+| `hub/stats.py`, `hub/usage.py`, `hub/prices.py` | Token aggregation, usage dashboard and cost estimates |
+| `tests/` | Unit tests |
+| `scripts/screenshots.py`, `docs/` | Demo-data screenshot generator and SVG images |
+
+## Limitations
+
+- This is an experimental 0.x release; behavior and commands may change without notice.
+- Codex state is inferred from screen changes and may differ from its actual state.
+- Token counts and plan usage depend on CLI logs and hooks. Changes to CLI log formats may affect aggregation.
+- Costs are API-price estimates and differ from subscription fees or actual invoices. Models without a known price are excluded from cost totals.
+- Plan usage may be out of date. A `~` marks values last updated more than 30 minutes ago.
+- The supported platforms are macOS and Linux; Python 3.14 was used for testing.
+
+## Release history
+
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for changes by version. Check `hub/__init__.py` or run `agent-hub --version` for the current version.
+
+## Related documents
+
+- [한국어 README](README.md)
+- [Release notes](RELEASE_NOTES.md)
+- [MIT license](LICENSE)
